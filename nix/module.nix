@@ -52,17 +52,23 @@ in {
         + lib.optionalString (cfg.device.productId != null) '', ATTR{idProduct}=="${lib.toLower cfg.device.productId}"''
         + lib.optionalString (cfg.device.serial != null) '', ATTR{serial}=="${cfg.device.serial}"'';
     in ''
-      SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ${selector}, GROUP="epson-maintenance", MODE="0660"
+      SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ${selector}, GROUP="epson-maintenance", MODE="0660", SYMLINK+="epson_printer", TAG+="systemd", ENV{SYSTEMD_ALIAS}+="/dev/epson_printer", ENV{SYSTEMD_WANTS}="ecbd.service"
     '');
     systemd.services.ecbd = mkIf cfg.usb.enable {
       description = "Native Epson USB printing and utility daemon";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "systemd-udev-trigger.service" "systemd-tmpfiles-setup.service" ];
+      wantedBy = [ ];
+      bindsTo = [ "dev-epson_printer.device" ];
+      after = [ "dev-epson_printer.device" "systemd-tmpfiles-setup.service" ];
+      unitConfig = {
+        ConditionPathExists = "/dev/epson_printer";
+        StartLimitIntervalSec = 0;
+      };
       environment = lib.optionalAttrs (cfg.device.serial != null) { EPSON_USB_SERIAL = cfg.device.serial; }
         // lib.optionalAttrs (cfg.device.productId != null) { EPSON_USB_PRODUCT = cfg.device.productId; };
       serviceConfig = {
         Type = "simple";
         ExecStart = "${cfg.backendPackage}/bin/ecbd";
+        ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${runtime}/print.sock";
         User = "epson-ecbd";
         Group = "epson-maintenance";
         UMask = "0007";
@@ -80,13 +86,11 @@ in {
     services.printing.enable = mkIf cfg.cups.enable (lib.mkDefault true);
     services.printing.drivers = lib.optional cfg.cups.enable cfg.backendPackage;
     systemd.services.cups = mkIf cfg.cups.enable {
-      after = [ "ecbd.service" "systemd-tmpfiles-setup.service" ];
-      wants = [ "ecbd.service" ];
+      after = [ "systemd-tmpfiles-setup.service" ];
     };
     systemd.services.epson-nozzle-check = {
       description = "One native Epson nozzle check, otherwise log and skip";
-      after = [ "systemd-tmpfiles-setup.service" ] ++ lib.optional cfg.usb.enable "ecbd.service";
-      wants = lib.optional cfg.usb.enable "ecbd.service";
+      after = [ "systemd-tmpfiles-setup.service" ];
       environment.EPSON_CONNECTION = connection;
       serviceConfig = {
         Type = "oneshot";

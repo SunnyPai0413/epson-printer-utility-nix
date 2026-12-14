@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.0 — 2026-12-14
+
+USB device lifecycle and confirmed CUPS print transport release; Git Tag: `v1.1.0`.
+Upstream remains Epson Printer Utility 1.1.3 / epson-backend 1.3.1, and JSON schema remains 2.
+
+- Route CUPS `ecblp` print jobs through a length-framed local UNIX socket
+  (`/run/epson-printer-utility/print.sock`) served by `ecbd`, confirming per-chunk
+  `ECBT_Write` delivery and `ECBT_CloseChannel` completion before reporting success.
+  `ecblp0` FIFO remains in place for native maintenance commands and CUPS URI compatibility.
+- Return `CUPS_BACKEND_RETRY` (6) with `STATE: +connecting-to-device` when `ecbd`
+  or USB is unavailable before transfer starts, and `CUPS_BACKEND_HOLD` (3) without
+  silent completion or replay if USB write, disconnect, or channel close fails mid-job.
+- Terminate `ecbd` immediately on `LIBUSB_ERROR_NO_DEVICE` so the kernel releases
+  stale USB file descriptors and interface claims immediately.
+- Bind `ecbd.service` in the NixOS module to udev `/dev/epson_printer`
+  (`dev-epson_printer.device`) by default, overriding `configure-printer@.service`
+  on matching Epson USB printers, cleaning up `print.sock` on stop, and removing
+  `ecbd.service` from `cups.service` and `epson-nozzle-check.service` `wants` so
+  offline boots remain non-blocking.
+- Replace the FIFO-only backend test with `cups-usb-transport` using real `ecblp`,
+  production `print-session.h`, and fault-injection `ecbd-fixture`.
+- **Upgrade note**: hosts upgrading with a USB printer already plugged in should
+  replug the printer or replay the udev `add` event (`udevadm control --reload && udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=04b8 && udevadm settle`).
+
 ## 1.0.0 — 2026-11-26
 
 First formal public release; Git Tag: `v1.0.0`. NixOS-first packaging and

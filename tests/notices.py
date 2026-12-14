@@ -20,7 +20,7 @@ for name in ('epson-printer-utility', 'epson-backend'):
                 changed.add(member.name)
                 assert adapted.startswith(prefix), member.name
                 notice, body = adapted.split(b' */\n', 1)
-                assert b'Modification date: 2026-11-26.' in notice, member.name
+                assert b'Modification date: 2026-12-14.' in notice, member.name
                 assert b'Original copyright, license and exception notices' in notice, member.name
                 assert not body.startswith(prefix), 'Duplicate notice: ' + member.name
 

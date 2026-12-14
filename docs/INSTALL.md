@@ -12,12 +12,12 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
 尚未启用这些特性时，也可将下文命令开头的 `nix` 替换为 `nix --extra-experimental-features 'nix-command flakes'`，临时启用后构建或运行。
 
-应用配置后，推荐固定 **Git Tag**，并保留调用方的 `flake.lock`。以下公开引用在维护者发布 `v1.0.0` Tag 后可用：
+应用配置后，推荐固定 **Git Tag**，并保留调用方的 `flake.lock`。以下公开引用在维护者发布 `v1.1.0` Tag 后可用：
 
 ```sh
-nix build github:SunnyPai0413/epson-printer-utility-nix/v1.0.0#default
-nix run github:SunnyPai0413/epson-printer-utility-nix/v1.0.0#cli -- --help
-nix run github:SunnyPai0413/epson-printer-utility-nix/v1.0.0#gui
+nix build github:SunnyPai0413/epson-printer-utility-nix/v1.1.0#default
+nix run github:SunnyPai0413/epson-printer-utility-nix/v1.1.0#cli -- --help
+nix run github:SunnyPai0413/epson-printer-utility-nix/v1.1.0#gui
 ```
 
 `nix build` 的结果位于 `./result`；`nix run` 临时运行应用。默认包包含 GUI、CLI、ecbd 和 `lib/cups/backend/ecblp`。也可分别构建 `#epson-printer-utility`（GUI／CLI）和 `#epson-backend` / `#ecblp`（同一个后端包）。构建或运行包本身不会安装系统服务、USB 权限或 CUPS 队列。
@@ -28,7 +28,7 @@ nix run github:SunnyPai0413/epson-printer-utility-nix/v1.0.0#gui
 
 ```nix
 {
-  inputs.epson-utility.url = "github:SunnyPai0413/epson-printer-utility-nix/v1.0.0";
+  inputs.epson-utility.url = "github:SunnyPai0413/epson-printer-utility-nix/v1.1.0";
 
   outputs = inputs@{ nixpkgs, ... }: {
     nixosConfigurations.your-host = nixpkgs.lib.nixosSystem {
@@ -55,7 +55,7 @@ services.epson-printer-utility = {
 };
 ```
 
-从你的系统配置目录应用配置，再重新登录使组权限生效；已连接的 USB 设备可能需要重新插拔：
+从你的系统配置目录应用配置，再重新登录使组权限生效；自 v1.1.0 起 `ecbd.service` 默认由 udev 设备事件（`/dev/epson_printer`）按需拉起，升级前已连接的 USB 打印机需要重新插拔，或以 root 执行一次 `udevadm control --reload && udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=04b8 && udevadm settle`：
 
 ```sh
 sudo nixos-rebuild switch --flake .#your-host

@@ -21,11 +21,11 @@ GUI／CLI／oneshot 维护和 ecblp 打印提交共享操作锁，FIFO 写入另
 一次维护命令发出后最多约两分钟等待状态；失败／超时记为未确认，不自动重发，避免重复耗墨或重复输出。
 Windows 维护数据经 ecblp 传输时使用同一写入路径，但这不证明整个设备动作期间的锁覆盖。
 
-## FIFO 背压、取消与失败
+## 传输确认、USB 生命周期、取消与失败
 
-大型打印数据可能让仍存活的 ecbd 读端长时间消费较慢，因此 ecblp 对活跃读端持续等待，并保留 CUPS 取消能力。
-读端丢失或 I/O 出错则明确失败，记录阶段、errno 和 poll 事件，不重开 FIFO 或重放已经发送的数据。
-既有证据包括字节一致性、取消和读端消失的 fixture；实机重叠行为的边界见验证记录。
+大型打印数据可能让 USB 端长时间消费较慢，同时仅检查 FIFO 写入无法证明数据已实际写入 USB。自 v1.1.0 起，ecblp 经 `print.sock` 发送定长帧并等待 ecbd 逐块确认 `ECBT_Write` 与最终 `ECBT_CloseChannel`，并保留 CUPS `SIGTERM` 取消能力。
+未开始传输时的离线或通道打开失败返回 `CUPS_BACKEND_RETRY`（6）；已开始传输后遇 USB 错误、断线或关闭确认丢失返回 `CUPS_BACKEND_HOLD`（3）保留任务供检查，绝不静默成功或重放。
+ecbd 遇 `LIBUSB_ERROR_NO_DEVICE` 立即 `_exit` 释放失效 fd；NixOS 模块默认将 `ecbd.service` 绑定到 udev `/dev/epson_printer` 设备单元并覆盖 `configure-printer`，离线开机不阻塞 CUPS 与定时维护。
 
 ## 持久运行权限
 

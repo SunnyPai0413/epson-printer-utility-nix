@@ -5,7 +5,7 @@ let
     root = ../.;
     fileset = lib.fileset.unions [ ../CMakeLists.txt ../VERSION ../NOTICE.md ../LICENSE ../LICENSES ../CHANGELOG.md ../src
       (lib.fileset.fileFilter (file: file.hasExt "py") ../patches)
-      (lib.fileset.fileFilter (file: file.hasExt "cpp" || file.hasExt "py" || file.hasExt "nix") ../tests) ../upstream/rpm/epson-printer-utility.tar.gz ../upstream/rpm/epson-backend.tar.gz ];
+      (lib.fileset.fileFilter (file: file.hasExt "c" || file.hasExt "cpp" || file.hasExt "py" || file.hasExt "nix") ../tests) ../upstream/rpm/epson-printer-utility.tar.gz ../upstream/rpm/epson-backend.tar.gz ];
   };
   common = {
     version = lib.removeSuffix "\n" (builtins.readFile ../VERSION);

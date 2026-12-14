@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 U = Path('epson-printer-utility')
 B = Path('epson-backend')
-MODIFICATION_DATE = '2026-11-26'
+MODIFICATION_DATE = '2026-12-14'
 original_files = {}
 def edit(path, fn):
     original_files.setdefault(path, path.read_bytes())
@@ -628,6 +628,48 @@ def fifo_stable(s):
 ''' + s[end:]
 edit(B/'daemon/cbtd_datatrans.c', fifo_stable)
 
+# Confirmed UNIX socket print transport alongside the utility FIFO, and immediate
+# exit on USB removal so the kernel releases stale file descriptors and claims.
+def print_socket_daemon(s):
+    s = replace(s, '#include "cbtd_thread.h"', '#include "cbtd_thread.h"\n\n#include "print-session.h"\n\nstatic int print_listener = -1;')
+    s = replace(s, '\tint fifo_fd;', '\tint fifo_fd = -1;\n    print_listener = epson_print_listen();\n    if (print_listener < 0) { perror("ecbd print listener"); exit(EXIT_FAILURE); }')
+    s = replace(s, '\tfd = open (path, O_RDONLY);', '''\tfd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    for (;;) {
+        struct pollfd ready[2] = {{fd, POLLIN, 0}, {print_listener, POLLIN, 0}};
+        int count = poll(ready, 2, -1);
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) { close(fd); return -1; }
+        if (ready[1].revents & POLLIN) {
+            int peer = accept(print_listener, NULL, NULL);
+            if (peer >= 0) { epson_print_session(p_info, peer); close(peer); }
+        }
+        if (ready[0].revents & POLLIN) {
+            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+            break;
+        }
+        if (ready[0].revents & (POLLERR | POLLNVAL)) { close(fd); return -1; }
+        if (ready[0].revents & POLLHUP) {
+            close(fd);
+            fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) return -1;
+        }
+    }''')
+    return s
+edit(B/'daemon/cbtd_datatrans.c', print_socket_daemon)
+
+def usb_disconnect_exit(s):
+    s = '#include <unistd.h>\n' + s
+    s = replace(s, '\tif(ret < 0) {\n\t\tlibusb_clear_halt(devHandle, endpointAddress);', '''\t/* Exit immediately on device removal so the kernel releases the USB fd and claim; udev handles reconnect. */
+    if (ret == LIBUSB_ERROR_NO_DEVICE) {
+        fprintf(stderr, "ecbd: USB device removed; terminating stale connection\\n");
+        _exit(EXIT_FAILURE);
+    }
+    if(ret < 0) {
+        if (devHandle) libusb_clear_halt(devHandle, endpointAddress);''')
+    return s
+edit(B/'daemon/ecbteg.c', usb_disconnect_exit)
+
 # Preserve printing control (cancel/reset and specific resume queries), but keep
 # generic command forwarding and unrelated maintenance out of the local API.
 def print_coexist(s):
@@ -688,7 +730,7 @@ edit(B/'daemon/cbtd.h', lambda s: replace(s, '#define PRT_STATUS_MAX 256', '#def
 edit(B/'daemon/cbtd_comserv.c', lambda s: replace(s, '#define REP_BUF_SIZE  256', '#define REP_BUF_SIZE  1024'))
 
 def cups_backend(s):
-    s = '#include "backend-io.h"\n' + s
+    s = '#include "backend-io.h"\n#include "print-transport.h"\n' + s
     s = replace(s, '#include <cups/http.h>', '') # unused upstream header, no CUPS API calls
     start = s.index('\tdo\n\t{\n\t\tif ((fd = open')
     end = s.index('\n\t/*\n\t * Finally', start)
@@ -704,25 +746,18 @@ def cups_backend(s):
         fprintf(stderr, "ERROR: print setup stage=fifo-lock errno=%d (%s)\\n", error, strerror(error));
         close(operation); return 1;
     }
-    fd = -1;
-    int open_error = 0;
-    for (int attempt = 0; attempt < 50 && fd < 0; ++attempt) {
-        fd = epson_fifo_open(resource);
-        if (fd >= 0) break;
-        open_error = errno;
-        if (open_error != ENXIO && open_error != ENOENT) break;
-        usleep(100000);
-    }
+    fd = epson_print_connect();
     if (fd < 0) {
-        fprintf(stderr, "ERROR: print setup stage=fifo-open path=%s errno=%d (%s); ecbd FIFO unavailable\\n",
-                resource, open_error, strerror(open_error));
-        close(writer); close(operation); return 1;
+        fprintf(stderr, "STATE: +connecting-to-device\\n");
+        fprintf(stderr, "WARNING: ecbd/USB unavailable (%s); retrying job later\\n", strerror(errno));
+        close(writer); close(operation); return EPSON_BACKEND_RETRY;
     }
-    /* Leave SIGTERM enabled for CUPS cancellation during FIFO backpressure. */
+    fprintf(stderr, "STATE: -connecting-to-device\\n");
+    /* Leave SIGTERM enabled for CUPS cancellation during USB backpressure. */
 ''' + s[end:]
     start = s.index('\twhile (copies > 0)')
     end = s.index('\n\treturn (0);', start) + len('\n\treturn (0);')
-    s = s[:start] + '''    int result = 1;
+    s = s[:start] + '''    int result = EPSON_BACKEND_HOLD;
     size_t transferred = 0;
     while (copies > 0) {
         --copies;
@@ -741,17 +776,13 @@ def cups_backend(s):
             nbytes = fread(buffer, 1, sizeof(buffer), fp);
             int read_error = ferror(fp) ? (errno ? errno : EIO) : 0;
             if (nbytes > 0) {
-                size_t written;
-                /* A live, slow ecbd reader is backpressure, without a deadline. */
-                if (epson_fifo_write_wait(fd, buffer, nbytes, -1, &written) < 0) {
-                    int error = errno;
-                    transferred += written;
-                    fprintf(stderr, "ERROR: print transfer stage=fifo-write errno=%d (%s) after %zu bytes; not replaying data\\n",
-                            error, strerror(error), transferred);
+                if (epson_print_send(fd, buffer, nbytes) < 0) {
+                    fprintf(stderr, "ERROR: USB transfer not confirmed after %zu bytes (%s); holding job for inspection\\n",
+                            transferred, strerror(errno));
                     goto transfer_done;
                 }
-                transferred += written;
-                tbytes += written;
+                transferred += nbytes;
+                tbytes += nbytes;
                 if (argc > 6)
                     err_msg(MSGTYPE_INFO, "INFO: Sending print file, %lu bytes...\\n", (unsigned long)tbytes);
             }
@@ -763,6 +794,11 @@ def cups_backend(s):
             if (nbytes == 0) break;
         }
     }
+    if (epson_print_send(fd, NULL, 0) < 0) {
+        fprintf(stderr, "ERROR: USB job completion not confirmed after %zu bytes; holding job for inspection\\n", transferred);
+        goto transfer_done;
+    }
+    fprintf(stderr, "INFO: USB delivery confirmed: %zu bytes\\n", transferred);
     result = 0;
 transfer_done:
     close(fd); close(writer); close(operation);

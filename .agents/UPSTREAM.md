@@ -23,15 +23,15 @@ COPYING、AUTHORS、README 与文件级声明保留在原始归档中；libltdl 
 | `EPSCommonLib` USB／网络适配 | USB 使用 ecbd；恢复 EPSCommonLib 原生网络发现和连接，不将网络路径转入 daemon |
 | `EPSPrinterController`／CLI | 唯一设备筛选、共用报告、维护操作锁、空闲复查、单次提交及结果区分 |
 | `PrinterUtility/` | 墨色列表、设备选择、Qt 资源路径、维护 worker 和禁用重复提交 |
-| Backend `src/backend.c` | 原生 ecblp、FIFO 传输、等待背压、取消、I/O 诊断和失败不重放 |
-| Backend `daemon/` | USB 选择、共享 FIFO 路径及并发写入控制 |
+| Backend `src/backend.c` | 原生 ecblp、`print.sock` 帧确认传输、离线重试（6）、中途失败保留（3）与取消 |
+| Backend `daemon/` | USB 选择、共享 FIFO 路径、`print.sock` 打印会话监听、`LIBUSB_ERROR_NO_DEVICE` 立即退出与并发写入控制 |
 
 新增的公共实现位于 [src/](../src/)；Nix/CMake 构建入口见 [开发构建上下文](DEVELOPMENT.md)。
 详细的文件级改动以 `adapt.py` 和生成的 `UPSTREAM-MODIFICATIONS.txt` 为准，表格仅用于定位。
 
 ## 修改声明与随包材料
 
-适配脚本为每个被修改的上游 C/C++ 文件添加显著的项目修改声明，日期固定为 `2026-11-26`，原始声明保留在其后。
+适配脚本为每个被修改的上游 C/C++ 文件添加显著的项目修改声明，日期固定为 `2026-12-14`，原始声明保留在其后。
 固定日期描述当前适配修订，不读取构建机时钟，以保持构建可复现。
 生成的 `UPSTREAM-MODIFICATIONS.txt` 随包安装；现有 `upstream-modification-notices` 检查将适配树与保留归档比较。
 

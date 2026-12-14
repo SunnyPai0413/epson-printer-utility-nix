@@ -46,9 +46,15 @@ lpstat -W not-completed -o Epson_L805
 
 任务完成状态仍需结合实际出纸确认。模块不会创建、迁移或修改任何打印队列。已有队列可由用户在 CUPS 中修改 URI 和驱动；ecbd 管理的 USB 设备应通过 ecblp 打印，其他直接抢占同一 USB 接口的队列无法与它共享连接。直接连接网络打印机的队列继续使用自身的网络传输，无需 ecblp。
 
-ecblp 和维护工具共用 `/run/epson-printer-utility` 下的 FIFO、写入锁和操作锁，避免 USB 打印数据与维护命令交错；维护前重新检查设备是否空闲。发往本机 CUPS 的远程 IPP 作业也经 ecblp 使用这些锁；其他主机直接向网络打印机发送的作业不受本机维护锁控制。ecbd 仅监听 `127.0.0.1:35587`，不开放防火墙；上游本地 TCP 接口无用户认证。正常打印所需的取消、复位和特定继续打印通路仅保留在后端内部，CLI 没有对应维护入口。
+ecblp 和维护工具共用 `/run/epson-printer-utility` 下的运行目录、写入锁和操作锁，避免 USB 打印数据与维护命令交错；维护前重新检查设备是否空闲。自 v1.1.0 起，打印数据经带确认的本地 socket（`/run/epson-printer-utility/print.sock`）逐块确认 USB 写入与数据通道关闭，原有 `ecblp:/run/epson-printer-utility/ecblp0` 队列 URI 保持不变，FIFO 保留给原生维护命令使用。发往本机 CUPS 的远程 IPP 作业也经 ecblp 使用这些锁；其他主机直接向网络打印机发送的作业不受本机维护锁控制。ecbd 仅监听 `127.0.0.1:35587`，不开放防火墙；上游本地 TCP 接口无用户认证。正常打印所需的取消、复位和特定继续打印通路仅保留在后端内部，CLI 没有对应维护入口。
 
-v1.0.0 包含 ecblp 的 FIFO 背压修复：读端存活但消费较慢时继续等待，同时保留 CUPS 取消能力；读端消失或 I/O 失败时明确失败，不自动重放打印数据。2026-11-26 已验证 L805 远程 IPP 多页 PDF 输出，重启后 ACL、CUPS 服务及打印任务验证通过。
+v1.1.0 进一步引入 USB 设备生命周期与传输确认机制：
+
+- 打印机未接入或离线时，ecblp 返回 `CUPS_BACKEND_RETRY`（6），由 CUPS 延迟重试；若希望离线任务长期保留自动重试，可在 `services.printing.extraConf` 中配置 `JobRetryInterval 30` 与 `JobRetryLimit 0`。
+- 数据开始传输后若遇到 USB 写入失败、拔线断电或通道关闭确认丢失，ecblp 返回 `CUPS_BACKEND_HOLD`（3）保留任务供人工检查，避免静默报成功或重复打印。
+- 打印机断电或拔线时，NixOS 模块的 udev 设备绑定（`/dev/epson_printer` -> `dev-epson_printer.device`）与 `LIBUSB_ERROR_NO_DEVICE` 立即退出逻辑会停止 `ecbd.service` 并释放旧句柄；重新接入后自动拉起新会话，同时覆盖 `configure-printer` 避免争用 USB 接口。
+
+2026-11-26 已验证 L805 远程 IPP 多页 PDF 输出，重启后 ACL、CUPS 服务及打印任务验证通过；2026-12-12 已在 L805 实机完成 USB 拔插、离线提交延迟重试、离线重启 CUPS 与重插自动续打验收。
 
 ## 局域网 IPP 共享
 
